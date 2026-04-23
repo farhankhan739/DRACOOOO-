@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Posterex Admin</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#09090f;color:#f4f4f7;font-family:Segoe UI,sans-serif}a{color:#e8c96a}
+    .wrap{max-width:1200px;margin:0 auto;padding:32px 20px}.logo{font-size:28px;font-weight:900;letter-spacing:4px;background:linear-gradient(135deg,#e8c96a,#c77dff);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:24px 0}.card{background:#111118;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:18px}.big{font-size:32px;font-weight:900}.muted{color:#9b9ba5;font-size:13px}
+    .panel{background:#111118;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:20px;margin-top:18px}.form{display:grid;grid-template-columns:1fr 1fr;gap:12px}.full{grid-column:1/-1}
+    input,textarea,button{width:100%;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:#0b0b12;color:#fff}textarea{min-height:120px}button{cursor:pointer;background:linear-gradient(135deg,#e8c96a,#c77dff);color:#000;font-weight:800;border:none}
+    table{width:100%;border-collapse:collapse;margin-top:14px}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid rgba(255,255,255,.08);vertical-align:top}th{font-size:12px;color:#e8c96a;letter-spacing:1px;text-transform:uppercase}.msg{margin-top:10px;color:#e8c96a;font-size:13px;min-height:18px}
+    @media(max-width:900px){.grid,.form{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;">
+      <div>
+        <div class="logo">POSTEREX ADMIN</div>
+        <div class="muted">Login, review leads, view orders, and manage products.</div>
+      </div>
+      <a href="/">← Back to site</a>
+    </div>
+
+    <div class="panel">
+      <h2>Admin Login</h2>
+      <form id="loginForm" class="form">
+        <input name="email" type="email" placeholder="Admin email" required />
+        <input name="password" type="password" placeholder="Admin password" required />
+        <div class="full"><button type="submit">Login</button></div>
+      </form>
+      <div class="msg" id="loginMsg"></div>
+      <div class="muted">Default values are controlled from <code>.env</code>.</div>
+    </div>
+
+    <div id="dashboard" style="display:none;">
+      <div class="grid" id="statGrid"></div>
+
+      <div class="panel">
+        <h2>Create Product</h2>
+        <form id="productForm" class="form">
+          <input name="name" placeholder="Product name" required />
+          <input name="category" placeholder="Category" required />
+          <input name="price" type="number" placeholder="Price" required />
+          <input name="badge" placeholder="Badge (HOT / NEW / BESTSELLER)" />
+          <input class="full" name="imageStyle" placeholder="Background style e.g. linear-gradient(135deg,#111,#333)" />
+          <textarea class="full" name="description" placeholder="Description"></textarea>
+          <input name="stock" type="number" placeholder="Stock" />
+          <label class="muted"><input type="checkbox" name="featured" value="true" style="width:auto;margin-right:8px;" /> Featured</label>
+          <div class="full"><button type="submit">Create Product</button></div>
+        </form>
+        <div class="msg" id="productMsg"></div>
+      </div>
+
+      <div class="panel"><h2>Latest Orders</h2><div id="ordersTable"></div></div>
+      <div class="panel"><h2>Latest Contacts</h2><div id="contactsTable"></div></div>
+      <div class="panel"><h2>Latest Custom Orders</h2><div id="customOrdersTable"></div></div>
+      <div class="panel"><h2>Subscribers</h2><div id="subscribersTable"></div></div>
+    </div>
+  </div>
+
+  <script>
+    async function api(url, options = {}) {
+      const API_BASE = '/.netlify/functions';
+
+      const res = await fetch(`${API_BASE}${url}`, {
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options
+      });
+      const data = await res.json().catch(() => ({ ok: false, message: 'Unexpected response' }));
+      if (!res.ok) throw new Error(data.message || 'Request failed');
+      return data;
+    }
+
+    function msg(id, text, error = false) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      el.style.color = error ? '#ff8d8d' : '#e8c96a';
+    }
+
+    function renderStats(stats) {
+      const root = document.getElementById('statGrid');
+      root.innerHTML = Object.entries(stats).map(([key, value]) => `
+        <div class="card">
+          <div class="big">${typeof value === 'number' ? value.toLocaleString('en-IN') : value}</div>
+          <div class="muted">${key}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderTable(rootId, rows, cols) {
+      const root = document.getElementById(rootId);
+      if (!rows?.length) {
+        root.innerHTML = '<div class="muted">No data yet.</div>';
+        return;
+      }
+      root.innerHTML = `
+        <table>
+          <thead><tr>${cols.map(c => `<th>${c.label}</th>`).join('')}</tr></thead>
+          <tbody>
+            ${rows.map(row => `<tr>${cols.map(c => `<td>${c.render ? c.render(row[c.key], row) : (row[c.key] ?? '')}</td>`).join('')}</tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function loadDashboard() {
+      const data = await api('/admin-dashboard');
+      document.getElementById('dashboard').style.display = 'block';
+      renderStats(data.stats);
+      renderTable('ordersTable', data.latestOrders, [
+        { key: 'id', label: 'Order ID' },
+        { key: 'customerName', label: 'Customer' },
+        { key: 'totalAmount', label: 'Total', render: (v) => `₹${Number(v).toLocaleString('en-IN')}` },
+        { key: 'status', label: 'Status' }
+      ]);
+      renderTable('contactsTable', data.latestContacts, [
+        { key: 'name', label: 'Name' },
+        { key: 'email', label: 'Email' },
+        { key: 'subject', label: 'Subject' },
+        { key: 'message', label: 'Message' }
+      ]);
+      renderTable('customOrdersTable', data.latestCustomOrders, [
+        { key: 'name', label: 'Name' },
+        { key: 'theme', label: 'Theme' },
+        { key: 'size', label: 'Size' },
+        { key: 'status', label: 'Status' }
+      ]);
+      const subs = await api('/admin-subscribers');
+      renderTable('subscribersTable', subs.subscribers.slice(0, 20), [
+        { key: 'email', label: 'Email' },
+        { key: 'source', label: 'Source' },
+        { key: 'subscribedAt', label: 'Subscribed At' }
+      ]);
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const values = Object.fromEntries(new FormData(e.target).entries());
+      try {
+        const data = await api('/admin-login', { method: 'POST', body: JSON.stringify(values) });
+        msg('loginMsg', data.message);
+        loadDashboard();
+      } catch (error) {
+        msg('loginMsg', error.message, true);
+      }
+    });
+
+    document.getElementById('productForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const values = Object.fromEntries(new FormData(e.target).entries());
+      values.featured = !!values.featured;
+      try {
+        const data = await api('/admin-products', { method: 'POST', body: JSON.stringify(values) });
+        msg('productMsg', data.message);
+        e.target.reset();
+        loadDashboard();
+      } catch (error) {
+        msg('productMsg', error.message, true);
+      }
+    });
+  </script>
+</body>
+</html>
